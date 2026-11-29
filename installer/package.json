@@ -1,6 +1,6 @@
 {
   "name": "fishstack-mod",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Installs the fishStack mod into Claude Code: npx -y fishstack-mod install",
   "keywords": [
     "claude-code",
@@ -26,7 +26,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "claude-fish-stack-mod": "0.9.0"
+    "claude-fish-stack-mod": "0.9.1"
   },
   "engines": {
     "node": ">=18"

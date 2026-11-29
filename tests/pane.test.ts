@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { faultRetryMs } from '../hooks/pane'
+import { faultRetryMs, faultTracker } from '../hooks/pane'
 import { drawRail } from '../hooks/rail'
 import { resolveUi } from '../hooks/ui'
 import type { Ui } from '../hooks/ui'
@@ -380,6 +380,28 @@ test('a Client fault is retried a minute later, twice at most; one that never lo
   expect(faultRetryMs('run', 2)).toBe(60_000)
   expect(faultRetryMs('render', 3)).toBeNull()
   expect(faultRetryMs('load', 1)).toBeNull()
+})
+
+// One desktop stall faults every drawn control on screen at once (the rail
+// alone has five pills): that is one fall, retried, not five that give up.
+test('a burst of faults from one stall is one fall, retried', () => {
+  const faults = faultTracker()
+  expect(faults.hear('render')).toEqual({ kind: 'retry', ms: 60_000 })
+  for (let i = 0; i < 5; i++) expect(faults.hear('render')).toEqual({ kind: 'same-fall' })
+  faults.up()
+  expect(faults.hear('render')).toEqual({ kind: 'retry', ms: 60_000 })
+  faults.up()
+  expect(faults.hear('run')).toEqual({ kind: 'give-up' })
+  expect(faults.hear('render')).toEqual({ kind: 'same-fall' })
+})
+
+test('a module that never loaded gives up, even in a fall being retried; a session start clears it', () => {
+  const faults = faultTracker()
+  expect(faults.hear('render')).toEqual({ kind: 'retry', ms: 60_000 })
+  expect(faults.hear('load')).toEqual({ kind: 'give-up' })
+  expect(faults.hear('load')).toEqual({ kind: 'same-fall' })
+  faults.reset()
+  expect(faults.hear('render')).toEqual({ kind: 'retry', ms: 60_000 })
 })
 
 // With its Client down the desktop rail is Buttons, and still one row: a

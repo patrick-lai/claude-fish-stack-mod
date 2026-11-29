@@ -38,18 +38,61 @@ async function openCard($: EngineInterface, args: string, isDocking: boolean): P
   return { text: `Opened fishStack · ${label}, above the prompt.` }
 }
 
-// Faults heard since this load: a reload starts over, as session.ts does.
-let faults = 0
-
 const FAULT_RETRY_MS = 60_000
 const FAULT_RETRIES = 2
 
 // How long the Buttons stand in after a Client's fault before the drawn
 // controls are tried again, or null to keep them down for the session: a
-// module that never loaded will not load on a retry, and a third fault in
+// module that never loaded will not load on a retry, and a third fall in
 // one load is no passing hiccup.
-export function faultRetryMs(phase: 'load' | 'render' | 'run', faultsSoFar: number): number | null {
-  return phase === 'load' || faultsSoFar > FAULT_RETRIES ? null : FAULT_RETRY_MS
+export function faultRetryMs(phase: 'load' | 'render' | 'run', fallsSoFar: number): number | null {
+  return phase === 'load' || fallsSoFar > FAULT_RETRIES ? null : FAULT_RETRY_MS
+}
+
+export type FaultVerdict = { kind: 'same-fall' } | { kind: 'retry'; ms: number } | { kind: 'give-up' }
+
+// One stall of the desktop faults every Client on screen at once (the rail's
+// pills, a card's switches), each its own ui.fault. Those are one fall, so
+// they count once: a fault heard while the Clients are already down joins
+// the fall in hand, unless it is a module that never loaded, which gives up
+// a fall that was going to be retried. Module state: a reload starts over.
+export function faultTracker() {
+  let falls = 0
+  let state: 'up' | 'retrying' | 'given-up' = 'up'
+  return {
+    hear(phase: 'load' | 'render' | 'run'): FaultVerdict {
+      if (state === 'given-up') return { kind: 'same-fall' }
+      if (state === 'retrying') {
+        if (phase !== 'load') return { kind: 'same-fall' }
+        state = 'given-up'
+        return { kind: 'give-up' }
+      }
+      falls += 1
+      const ms = faultRetryMs(phase, falls)
+      state = ms === null ? 'given-up' : 'retrying'
+      return ms === null ? { kind: 'give-up' } : { kind: 'retry', ms }
+    },
+    // The retry's time has come: the drawn controls are drawn again.
+    up(): void {
+      if (state === 'retrying') state = 'up'
+    },
+    // A session start draws them again whatever came before (session.ts).
+    reset(): void {
+      falls = 0
+      state = 'up'
+    },
+  }
+}
+
+const faults = faultTracker()
+let retry: { cancel: () => void } | null = null
+
+// session.ts at session.start, as it clears isClientDown: a /clear runs it
+// without a reload, so the module's count would otherwise carry over.
+export function resetFaults(): void {
+  retry?.cancel()
+  retry = null
+  faults.reset()
 }
 
 export function registerPane(on: On): void {
@@ -68,18 +111,29 @@ export function registerPane(on: On): void {
   // a moment, so the controls come back after a while and try again; a module
   // that never loaded, or one that keeps failing, stays down until a load
   // (session.ts clears it at session.start). Only giving up is said in the
-  // transcript: a fallback that mends itself is the debug log's.
+  // transcript, once a fall: a fallback that mends itself is the debug log's.
   on('ui.fault', async ($, e, next) => {
-    faults += 1
-    const retryMs = faultRetryMs(e.phase, faults)
+    // Judged before any await, so a burst of faults from one stall, heard
+    // together, still counts as one fall.
+    const verdict = faults.hear(e.phase)
     const what = `drawn control ${e.element} (${e.module}) failed at ${e.phase} on ${e.surface}: ${e.reason}`
-    await update($, isClientDown, () => true)
-    if (retryMs === null) {
+    if (verdict.kind === 'same-fall') {
+      $.ui.log(`${what}; one fall with the fault before it`, { to: 'debug' })
+      return next(e)
+    }
+    if (verdict.kind === 'give-up') {
+      retry?.cancel()
+      retry = null
       $.ui.log(`fishStack: ${what}. Buttons stand in until the next session.`)
     } else {
-      $.ui.log(`${what}; Buttons stand in, trying again in ${retryMs / 1000}s`, { to: 'debug' })
-      $.clock.after(retryMs, () => void update($, isClientDown, () => false))
+      $.ui.log(`${what}; Buttons stand in, trying again in ${verdict.ms / 1000}s`, { to: 'debug' })
+      retry = $.clock.after(verdict.ms, () => {
+        retry = null
+        faults.up()
+        void update($, isClientDown, () => false)
+      })
     }
+    await update($, isClientDown, () => true)
     return next(e)
   })
 

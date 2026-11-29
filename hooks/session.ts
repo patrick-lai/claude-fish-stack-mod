@@ -6,7 +6,7 @@ import type { EngineInterface, On, PluginOptions, PromptComposeSection, Timer } 
 import type { AutopilotWait, DialValues, Folder, Source } from '../types'
 import { CONTEXT_ON_KEY, CONTEXT_SECTION_ID, contextSection, legacyStoreKey, libraryStoreKey, parseLibrary } from './context'
 import { BALANCED, brief, DIALS_ON_KEY, DIALS_SECTION_ID, DIALS_STORE_KEY, ENFORCE_KEY, isDialValues } from './dials'
-import { FISH_COMMANDS } from './pane'
+import { FISH_COMMANDS, resetFaults } from './pane'
 import { getSetting, settingsHome } from './settings'
 import { MID_TURN_FROM, unwireOldWorktrees } from './band'
 
@@ -246,6 +246,7 @@ export function registerSession(on: On, options: PluginOptions): void {
     // from Craftshop's store.
     await migrateStore($)
     // A load tries the Clients again that a fault (pane.tsx) put down.
+    resetFaults()
     await update($, isClientDown, () => false)
     const started = await next(e)
     await loadSaved($)
