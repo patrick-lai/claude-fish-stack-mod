@@ -1,6 +1,6 @@
 // The world beneath the plugin in every test: a main checkout at /repo with
 // an origin, git answered from a script, and the engine's own nouns.
-import type { On, PromptComposeInput, RenderPropsOf } from 'claude-code'
+import type { On, RenderPropsOf } from 'claude-code'
 import { mock } from 'claude-code/testing'
 import type { Engine, MockClock } from 'claude-code/testing'
 
@@ -85,12 +85,16 @@ export function world(
   const commands: string[] = []
   const state: World = { clock, toolCalls, fetched, dialogs: 0, closeDialog: () => undefined, panes, commands, inits: {}, answer: () => undefined, asked: [], askedWith: [], notified: [], notices: [], saved: {}, written: [], kept, prompts: [] }
 
+  held = ''
+  on('state.set', { key: 'toldStyle' }, ($, e, next) => {
+    held = typeof e.value === 'string' ? e.value : ''
+    return next(e)
+  })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('prompt.submit', ($, e) => {
     state.prompts.push(e.text)
     return { text: e.text, context: e.context }
   })
-  on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'You are Claude Code.', scope: 'shared' }] }))
   on('command.register', ($, e) => ({ value: { command: e.name } }))
   on('tool.register', ($, e) => ({ value: { tool: `mcp__fishstack__${e.name}` } }))
   on('session.repo', () => ({
@@ -226,14 +230,21 @@ export async function mountPane($: Engine, surface: 'terminal' | 'desktop') {
   return $.ui.mount({ plugin: 'fishstack', surface, component: 'Pane', requestId: 'fishstack', props: PANE_PROPS })
 }
 
-export const COMPOSE: PromptComposeInput = {
-  model: 'claude-opus-5-5',
-  promptModel: 'claude-opus-5-5',
-  surfaces: ['terminal'],
-  tools: [],
-  outputStyle: null,
-  traits: [],
+// What fishStack tells the agent beside the person's next prompt: the whole
+// working style and context the first time, after that only a change.
+export async function toldWith($: Engine): Promise<string> {
+  return ((await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })).context ?? []).join('\n')
 }
+
+// What the agent holds of the dials and the context once its next prompt is
+// in, as fishStack keeps it to tell a change apart.
+export async function styleTold($: Engine): Promise<string> {
+  await toldWith($)
+  return held
+}
+
+// fishStack's own record of it (its toldStyle), as the world heard it set.
+let held = ''
 
 type Drawing = Awaited<ReturnType<typeof mountPane>>
 

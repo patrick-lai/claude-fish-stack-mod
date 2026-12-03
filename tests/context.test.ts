@@ -1,12 +1,15 @@
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import { activate, COMPOSE, keysOf, mountPane, openCard, startSession, world } from './world'
+import { activate, keysOf, mountPane, openCard, startSession, styleTold, world } from './world'
 
 type Drawing = Awaited<ReturnType<typeof mountPane>>
 
+// The Project context part of what the agent holds, if it holds one.
 async function contextSection($: Engine) {
-  return (await $.prompt.compose(COMPOSE)).sections.find(section => section.id === 'fishstack:context')?.text
+  const style = await styleTold($)
+  const from = style.indexOf('## Project context the user shared')
+  return from === -1 ? undefined : style.slice(from)
 }
 
 async function keyOf(ui: Drawing, pattern: RegExp): Promise<string> {

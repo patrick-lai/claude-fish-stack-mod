@@ -123,7 +123,6 @@ const DIALS: Dial[] = [
 ]
 
 export const DIALS_STORE_KEY = 'dials'
-export const DIALS_SECTION_ID = 'fishstack:dials'
 
 function levelOf(dial: Dial, values: DialValues): Level {
   return dial.levels[values[dial.key] - 1]!

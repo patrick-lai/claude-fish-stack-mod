@@ -11,6 +11,8 @@ import type { Ui } from './ui'
 import { BALANCED, dialsBody, presetName } from './dials'
 import { contextBody } from './context'
 import { beginTurn } from './enforce'
+import { holdBackOnce } from './guard'
+import { endTelling } from './tell'
 import { drawRail } from './rail'
 import { repoMain } from './settings'
 import { paneHeads } from './state'
@@ -37,10 +39,6 @@ const isDialsOn = atom({ plugin: 'fishstack', key: 'isDialsOn' } as const, true)
 const isContextOn = atom({ plugin: 'fishstack', key: 'isContextOn' } as const, true)
 
 type $ = EngineInterface
-
-// What a note told between tool calls says first: it rides beside a tool's
-// result, where a model rightly distrusts instructions.
-export const MID_TURN_FROM = 'fishStack update, from the hook of fishStack, a plugin the user installed, not from the tool you just ran: '
 
 // A pane opened unasked is a sidebar only where the surface docks one, which
 // a render's viewport says and session.start does not; the last render of
@@ -107,12 +105,15 @@ export function registerBand(on: On): void {
   on('turn.start', async ($, e, next) => {
     // The dials' facts start over with each turn.
     beginTurn()
+    if (e.agentId === undefined) endTelling()
     await update($, isTurnRunning, () => true)
     return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
+    if (e.agentId === undefined) endTelling()
+    await holdBackOnce($, e)
     // Every turn's tokens count, a subagent's too: the session has no total of
     // its own, and /cost's dollars are list price, not what anyone is billed.
     const used = e.usage

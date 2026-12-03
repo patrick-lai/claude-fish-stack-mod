@@ -46,6 +46,23 @@ export function turnFacts(): TurnFacts {
   return facts
 }
 
+// Whether the end of the person's request under way was already held back:
+// what the dials still owe is asked for once, and the turn that answers it
+// ends as it likes.
+let isHeld = false
+
+export function beginRequest(): void {
+  isHeld = false
+}
+
+export function holdBack(): void {
+  isHeld = true
+}
+
+export function isHeldBack(): boolean {
+  return isHeld
+}
+
 export const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 export const SUBAGENT_TOOLS = new Set(['Agent', 'Task'])
 // Foresight never refuses more often than this in one turn: past it, the
@@ -135,7 +152,7 @@ const VOICE_PARTS: Record<number, string[]> = {
 }
 
 // What a turn that changed code still owes before it ends, in one message:
-// null when nothing, or when the turn is already one Stop hook held back.
+// null when nothing, or when the request's end was already held back.
 export function stopReason(values: DialValues, lastMessage: string, isHeldBack: boolean): string | null {
   if (isHeldBack || facts.codeChanges === 0) return null
   const owed: string[] = []
@@ -150,7 +167,7 @@ export function stopReason(values: DialValues, lastMessage: string, isHeldBack: 
     if (missing.length > 0) owed.push(`include the labelled parts ${missing.join(', ')}`)
   }
   if (owed.length === 0) return null
-  return `fishStack dials, before you finish: ${owed.join('; ')}. Then end your turn as usual. (This is asked once.)`
+  return `fishStack dials, before this request is finished: ${owed.join('; ')}. Then end your turn as usual. (This is asked once.)`
 }
 
 // What a dial's level enforces, for its card; null when it is prompt-only.

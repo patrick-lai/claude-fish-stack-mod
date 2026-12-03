@@ -1,12 +1,8 @@
 import { expect, test } from 'claude-code/testing'
-import type { Engine } from 'claude-code/testing'
 
-import { activate, COMPOSE, mountPane, openCard, startSession, world } from './world'
+import { activate, mountPane, openCard, startSession, styleTold, toldWith, world } from './world'
 
-async function dialsSection($: Engine) {
-  const composed = await $.prompt.compose(COMPOSE)
-  return composed.sections.find(section => section.id === 'fishstack:dials')?.text ?? ''
-}
+const dialsSection = styleTold
 
 test('dragging a dot on the desktop radar sets that dial, and the agent is told', async ($, on) => {
   world(on, { isRepo: false })
@@ -61,41 +57,67 @@ test('Crew set to Solo refuses subagents', async ($, on) => {
   expect((await $.tool.call(agent)).deny).toContain('Solo')
 })
 
-test('a dial changed mid-session reaches the model with the next prompt, once', async ($, on) => {
+test('the working style reaches the model with the first prompt, a change with the next, each once', async ($, on) => {
   world(on, { isRepo: false })
   await startSession($)
-  await $.prompt.compose(COMPOSE)
-  const submit = async () =>
-    (await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })).context?.join('\n') ?? ''
-  expect(await submit()).toBe('')
+  const first = await toldWith($)
+  expect(first).toContain('fishStack, a plugin the user installed')
+  expect(first).toContain('Foresight (Plan steps)')
+  expect(await toldWith($)).toBe('')
 
   const ui = await mountPane($, 'terminal')
   await openCard(ui, 'dials')
   await ui.press({ key: 'pip-voice-5' })
-  const told = await submit()
+  const told = await toldWith($)
   expect(told).toContain('fishStack update')
   expect(told).toContain('Voice (Teach)')
-  expect(await submit()).toBe('')
+  expect(await toldWith($)).toBe('')
 })
 
-test('a dial changed mid-turn reaches the agent before its next request, not only at the next prompt', async ($, on) => {
+test('a dial changed mid-turn reaches the agent after its next tool call, not only at the next prompt', async ($, on) => {
   world(on, { isRepo: false })
-  on('classic.PostToolBatch', () => ({}))
   await startSession($)
-  await $.prompt.compose(COMPOSE)
-  const batch = async (agentId?: string) =>
-    ((await $.classic.PostToolBatch({ tool_calls: [], ...(agentId === undefined ? {} : { agent_id: agentId }) } as never)).additionalContext ?? []).join('\n')
-  expect(await batch()).toBe('')
+  await toldWith($)
+  const call = async (agentId?: string) =>
+    ((await $.tool.call({ tool: 'Read', file_path: '/repo/a.ts', ...(agentId === undefined ? {} : { agentId }) } as never)).context ?? []).join('\n')
+  expect(await call()).toBe('')
 
   const ui = await mountPane($, 'terminal')
   await openCard(ui, 'dials')
   await ui.press({ key: 'pip-voice-5' })
-  // A subagent's batch does not take it: the main agent has not been told.
-  expect(await batch('sub-1')).toBe('')
-  const told = await batch()
-  expect(told).toContain('fishStack update')
+  // A subagent's call does not take it: the main agent has not been told.
+  expect(await call('sub-1')).toBe('')
+  const told = await call()
+  expect(told).toContain('not from the tool you just ran')
   expect(told).toContain('Voice (Teach)')
-  // Told once: neither the next batch nor the next prompt says it again.
-  expect(await batch()).toBe('')
-  expect((await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })).context?.join('\n') ?? '').toBe('')
+  // Told once: neither the next call nor the next prompt says it again.
+  expect(await call()).toBe('')
+  expect(await toldWith($)).toBe('')
+})
+
+test('a turn no prompt told (a slash command, a compaction) is told after its first tool call, once a batch', async ($, on) => {
+  world(on, { isRepo: false })
+  on('turn.step', async function* ($, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'tool_use', usage: null } as never
+  })
+  await startSession($)
+  const call = async () => ((await $.tool.call({ tool: 'Read', file_path: '/repo/a.ts' } as never)).context ?? []).join('\n')
+  const step = async (messageCount: number) => {
+    const stream = $.turn.step({ turnId: 't', index: 0, model: 'claude', messageCount })
+    while (!(await stream.next()).done);
+  }
+  // A slash command's line carries no note; the calls it leads to do, and
+  // of two that run together only one.
+  expect((await $.prompt.submit({ text: '/review', command: { name: 'review' }, wait: false, origin: { kind: 'composer' } } as never)).context ?? []).toEqual([])
+  const together = await Promise.all([call(), call()])
+  expect(together.filter(note => note.includes('Foresight (Plan steps)'))).toHaveLength(1)
+  expect(await call()).toBe('')
+
+  // A request smaller than the last: the conversation was compacted, and
+  // what it held of the style may be gone.
+  await step(40)
+  expect(await call()).toBe('')
+  await step(3)
+  expect(await call()).toContain('Foresight (Plan steps)')
+  expect(await call()).toBe('')
 })

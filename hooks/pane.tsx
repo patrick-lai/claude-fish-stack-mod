@@ -110,8 +110,9 @@ export function registerPane(on: On): void {
   // its Button at once. A slow or failed render is often the desktop busy for
   // a moment, so the controls come back after a while and try again; a module
   // that never loaded, or one that keeps failing, stays down until a load
-  // (session.ts clears it at session.start). Only giving up is said in the
-  // transcript, once a fall: a fallback that mends itself is the debug log's.
+  // (session.ts clears it at session.start). All of it is the debug log's,
+  // giving up too: the Buttons do everything the drawn controls do, so a
+  // line in the transcript would report a failure the person never meets.
   on('ui.fault', async ($, e, next) => {
     // Judged before any await, so a burst of faults from one stall, heard
     // together, still counts as one fall.
@@ -124,7 +125,7 @@ export function registerPane(on: On): void {
     if (verdict.kind === 'give-up') {
       retry?.cancel()
       retry = null
-      $.ui.log(`fishStack: ${what}. Buttons stand in until the next session.`)
+      $.ui.log(`${what}; Buttons stand in until the next session`, { to: 'debug' })
     } else {
       $.ui.log(`${what}; Buttons stand in, trying again in ${verdict.ms / 1000}s`, { to: 'debug' })
       retry = $.clock.after(verdict.ms, () => {

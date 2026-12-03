@@ -2,7 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
 import { BALANCED } from './dials'
-import { crewRefusal, EDIT_TOOLS, foresightRefusal, isCheckCommand, isShellWrite, noteAgent, noteChange, noteCheck, notePlan, noteSaid, stopReason, SUBAGENT_TOOLS } from './enforce'
+import { crewRefusal, EDIT_TOOLS, foresightRefusal, holdBack, isCheckCommand, isHeldBack, isShellWrite, noteAgent, noteChange, noteCheck, notePlan, noteSaid, stopReason, SUBAGENT_TOOLS } from './enforce'
+import { noteRequest, pendingNote } from './tell'
 
 const dials = atom({ plugin: 'fishstack', key: 'dials' } as const, BALANCED)
 const isDialsOn = atom({ plugin: 'fishstack', key: 'isDialsOn' } as const, true)
@@ -65,10 +66,34 @@ function record(call: Call, isError: boolean): void {
   }
 }
 
+// The end of a request that changed code, held back once if the dials ask
+// for something it has not done: the agent is sent what it owes as a prompt
+// of fishStack's, which starts the turn that does it. Never twice for one
+// request of the person's, never on a failure here, and only the main
+// agent's own answer: not an interrupt, an error or a subagent's end. Called
+// from the turn.complete hook (band.tsx), once the turn has ended beneath.
+// (A Stop hook would hold the turn open instead, but the engine sends that
+// event past a person's plugin where an organization manages Claude Code.)
+export async function holdBackOnce($: EngineInterface, e: { agentId?: string; reason: string; answer: string }): Promise<void> {
+  try {
+    if (e.agentId !== undefined || e.reason !== 'answer' || !(await isEnforcing($))) return
+    const reason = stopReason(await read($, dials), e.answer, isHeldBack())
+    if (reason === null) return
+    holdBack()
+    // Not awaited: it enters once this turn has ended.
+    void $.prompt.submit({ text: reason }).catch(() => undefined)
+  } catch {
+    // The end of a turn is never failed over the dials.
+  }
+}
+
 export function registerGuard(on: On): void {
   // What the main agent writes, noted as it streams and passed on untouched:
   // Foresight's spec, read before the edit that follows it in one response.
   on('turn.step', async function* ($, e, next) {
+    // A main-loop request smaller than the last may have lost what the agent
+    // was told of the dials and the context (tell.ts).
+    if (e.agentId === undefined) await noteRequest($, e.messageCount).catch(() => undefined)
     const stream = next(e)
     let block: number | null = null
     for await (const chunk of stream) {
@@ -90,7 +115,19 @@ export function registerGuard(on: On): void {
     if (refusal !== null) return refuse($, e.tool_use_id, refusal)
     const done = await next(e)
     record(call, 'deny' in done || (done as { isError?: boolean }).isError === true)
-    return done
+    // A change made mid-turn reaches the agent before its next request, not
+    // at the next prompt: the note rides after the tool's result, after
+    // everything cached, so the cache holds. So does the whole style where
+    // no prompt carried it (a slash command's turn, the request after a
+    // compaction). The main loop's calls only: a subagent told would mark it
+    // told for nobody. A failure here leaves the result as it is.
+    try {
+      if (call.agentId !== undefined || done.deny !== undefined) return done
+      const note = await pendingNote($, true)
+      return note === null ? done : { ...done, context: [...(done.context ?? []), note] }
+    } catch {
+      return done
+    }
   }).catch(($, e, next) =>
     next.called ? next(e) : { deny: 'fishStack could not check this call, so it was refused.' },
   )
@@ -114,19 +151,5 @@ export function registerGuard(on: On): void {
         {text}
       </Text>
     )
-  })
-
-  // The end of a turn that changed code, held back once if the dials ask for
-  // something it has not done: never twice (stop_hook_active), never on a
-  // failure here.
-  on('classic.Stop', async ($, e, next) => {
-    const done = await next(e)
-    try {
-      if (done.block !== undefined || !(await isEnforcing($))) return done
-      const reason = stopReason(await read($, dials), e.last_assistant_message ?? '', e.stop_hook_active === true)
-      return reason === null ? done : { ...done, block: reason }
-    } catch {
-      return done
-    }
   })
 }

@@ -1,48 +1,26 @@
 // What every session loads, and what the model is told: the dials' working
 // style and the context library's enabled sources.
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, On, PluginOptions, PromptComposeSection, Timer } from 'claude-code'
+import type { EngineInterface, On, PluginOptions, Timer } from 'claude-code'
 
-import type { AutopilotWait, DialValues, Folder, Source } from '../types'
-import { CONTEXT_ON_KEY, CONTEXT_SECTION_ID, contextSection, legacyStoreKey, libraryStoreKey, parseLibrary } from './context'
-import { BALANCED, brief, DIALS_ON_KEY, DIALS_SECTION_ID, DIALS_STORE_KEY, ENFORCE_KEY, isDialValues } from './dials'
+import type { AutopilotWait } from '../types'
+import { CONTEXT_ON_KEY, legacyStoreKey, libraryStoreKey, parseLibrary } from './context'
+import { BALANCED, DIALS_ON_KEY, DIALS_STORE_KEY, ENFORCE_KEY, isDialValues } from './dials'
+import { beginRequest } from './enforce'
 import { FISH_COMMANDS, resetFaults } from './pane'
 import { getSetting, settingsHome } from './settings'
-import { MID_TURN_FROM, unwireOldWorktrees } from './band'
+import { unwireOldWorktrees } from './band'
+import { forget, pendingNote } from './tell'
 
 const dials = atom({ plugin: 'fishstack', key: 'dials' } as const, BALANCED)
 const folders = atom({ plugin: 'fishstack', key: 'folders' } as const, [])
 const sources = atom({ plugin: 'fishstack', key: 'sources' } as const, [])
-const toldStyle = atom({ plugin: 'fishstack', key: 'toldStyle' } as const, null)
 const isDialsOn = atom({ plugin: 'fishstack', key: 'isDialsOn' } as const, true)
 const isContextOn = atom({ plugin: 'fishstack', key: 'isContextOn' } as const, true)
 const isEnforced = atom({ plugin: 'fishstack', key: 'isEnforced' } as const, true)
 const autopilot = atom({ plugin: 'fishstack', key: 'autopilot' } as const, null)
 const railTick = atom({ plugin: 'fishstack', key: 'railTick' } as const, 0)
 const isClientDown = atom({ plugin: 'fishstack', key: 'isClientDown' } as const, false)
-
-// What the agent is told of the dials and the context, as one text: what a
-// change mid-session compares against. A tab switched off says so, so an
-// agent told earlier lets it go.
-function styleOf(values: DialValues, list: Source[], groups: Folder[], isDials: boolean, isContext: boolean): string {
-  return [
-    isDials ? brief(values) : 'The user turned the working style dials off: follow no Working style section.',
-    isContext ? (contextSection(list, groups) ?? 'The user shares no project context now.') : 'The user turned the shared project context off: follow no Project context section.',
-  ].join('\n\n')
-}
-
-async function styleNow($: EngineInterface): Promise<string> {
-  return styleOf(await read($, dials), await read($, sources), await read($, folders), await read($, isDialsOn), await read($, isContextOn))
-}
-
-// Between tool calls the note rides beside a tool's result, where a model
-// rightly distrusts instructions: it says where it comes from.
-function styleUpdate(style: string, isMidTurn = false): string {
-  const from = isMidTurn
-    ? `${MID_TURN_FROM}the user changed the working style dials or the shared project context in the fishStack pane while you worked. Apply it from your next step.`
-    : 'fishStack update: the user changed the working style dials or the shared project context during this session.'
-  return `${from} What follows replaces the Working style and Project context sections of your system prompt.\n\n${style}`
-}
 
 // fishStack was Craftshop, whose saved dials, context libraries and other
 // settings sit in its own store file. The first session after
@@ -257,67 +235,36 @@ export function registerSession(on: On, options: PluginOptions): void {
   })
 
   // A /clear starts the state over with no session.start: the session after
-  // it gets the dials and the library back from the store.
-  on('classic.SessionStart', { source: 'clear' }, async ($, e, next) => {
-    const done = await next(e)
-    await loadSaved($)
-    return done
-  })
-
-  on('prompt.compose', async ($, e, next) => {
-    const composed = await next(e)
-    const values = await read($, dials)
-    const list = await read($, sources)
-    const groups = await read($, folders)
-    const isDials = await read($, isDialsOn)
-    const isContext = await read($, isContextOn)
-    // The engine keeps a session's first system prompt for its requests, so
-    // the style first composed for a request (not for /context's measure) is
-    // the one the model holds until prompt.submit tells it otherwise.
-    if (!e.traits.includes('analysis') && (await read($, toldStyle)) === null) {
-      await update($, toldStyle, () => styleOf(values, list, groups, isDials, isContext))
+  // it gets the dials and the library back from the store, and a resume or a
+  // rewind reads them again. What the conversation holds then is not known,
+  // so the agent is told afresh.
+  on('session.load', async ($, e, next) => {
+    const loaded = await next(e)
+    if (loaded.skip === undefined) {
+      await loadSaved($)
+      await forget($)
     }
-
-    // A tab switched off adds nothing.
-    const added: PromptComposeSection[] = isDials ? [{ id: DIALS_SECTION_ID, text: brief(values), scope: 'session' }] : []
-    const shared = isContext ? contextSection(list, groups) : null
-    if (shared !== null) added.push({ id: CONTEXT_SECTION_ID, text: shared, scope: 'session' })
-    return { sections: [...composed.sections, ...added] }
+    return loaded
   })
 
+  // The dials' brief and the context library reach the agent as a note
+  // beside a prompt: all of it with the conversation's first, and after that
+  // only what changed (tell.ts says why not the system prompt). What changes
+  // mid-turn rides after a tool's result (guard.tsx).
   on('prompt.submit', async ($, e, next) => {
-    // The person is back: what Autopilot answered for them has been seen.
-    // A notification or a peer's message is not them.
-    if (PERSON_ORIGINS.has(e.origin.kind) && (await read($, autopilot))?.kind === 'answered') {
-      await update($, autopilot, () => null)
-      await $.store.set(AUTOPILOT_STORE_KEY, null)
+    if (PERSON_ORIGINS.has(e.origin.kind)) {
+      // A request of the person's: the dials may hold its end back once.
+      beginRequest()
+      // The person is back: what Autopilot answered for them has been seen.
+      // A notification or a peer's message is not them.
+      if ((await read($, autopilot))?.kind === 'answered') {
+        await update($, autopilot, () => null)
+        await $.store.set(AUTOPILOT_STORE_KEY, null)
+      }
     }
-    const notes: string[] = []
-    const told = await read($, toldStyle)
-    const style = await styleNow($)
-    if (told !== null && told !== style) {
-      notes.push(styleUpdate(style))
-      await update($, toldStyle, () => style)
-    }
-    return notes.length === 0 ? next(e) : next({ ...e, context: [...(e.context ?? []), ...notes] })
-  })
-
-  // A change made mid-turn reaches the agent before its next request, not at
-  // the next prompt: once a batch of tool calls resolves, the note rides with
-  // it as added context, after everything cached, so the cache holds. The
-  // main loop's batches only: a subagent told would mark it told for nobody.
-  // So does a head start that began after the prompt (the desktop attaching
-  // late), and a move the agent was not warned of.
-  on('classic.PostToolBatch', async ($, e, next) => {
-    const done = await next(e)
-    if (e.agent_id !== undefined) return done
-    const notes: string[] = []
-    const told = await read($, toldStyle)
-    const style = await styleNow($)
-    if (told !== null && told !== style) {
-      notes.push(styleUpdate(style, true))
-      await update($, toldStyle, () => style)
-    }
-    return notes.length === 0 ? done : { ...done, additionalContext: [...(done.additionalContext ?? []), ...notes] }
+    // A slash command's line may never reach the model: the note waits for
+    // the first tool call it leads to, or the next prompt.
+    const note = e.command === undefined ? await pendingNote($) : null
+    return note === null ? next(e) : next({ ...e, context: [...(e.context ?? []), note] })
   })
 }

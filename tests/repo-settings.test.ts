@@ -3,14 +3,12 @@
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import { activate, COMPOSE, mountPane, openCard, REPO, startSession, world } from './world'
+import { activate, mountPane, openCard, REPO, startSession, styleTold, world } from './world'
 
 const SOLO = { foresight: 1, crew: 1, tenacity: 2, autonomy: 4, proof: 2, voice: 2 }
 const ELSEWHERE = '/elsewhere'
 
-async function dialsSection($: Engine) {
-  return (await $.prompt.compose(COMPOSE)).sections.find(section => section.id === 'fishstack:dials')?.text ?? null
-}
+const dialsSection = styleTold
 
 async function isContextOnShown($: Engine) {
   const pane = await mountPane($, 'desktop')

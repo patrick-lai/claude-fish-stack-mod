@@ -1,24 +1,17 @@
 // Use dials and Use context: each tab's switch turns what it gives the agent
 // off, says so to an agent already told, and shows on the rail.
 import { expect, test } from 'claude-code/testing'
-import type { Engine } from 'claude-code/testing'
 
-import { activate, COMPOSE, mountBand, mountPane, openCard, startSession, world } from './world'
+import { activate, mountBand, mountPane, openCard, startSession, styleTold, toldWith, world } from './world'
 
 const SOLO = { foresight: 1, crew: 1, tenacity: 2, autonomy: 4, proof: 2, voice: 2 }
 
-async function sections($: Engine) {
-  return (await $.prompt.compose(COMPOSE)).sections.map(section => section.id)
-}
-
-async function told($: Engine) {
-  return ((await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })).context ?? []).join('\n')
-}
+const told = toldWith
 
 test('Use dials off: no working style, Solo no longer refuses subagents, the agent is told, the rail says Off', async ($, on) => {
   world(on, { isRepo: false, store: { dials: SOLO } })
   await startSession($)
-  expect(await sections($)).toContain('fishstack:dials')
+  expect(await told($)).toContain('## Working style')
   expect((await $.tool.call({ tool: 'Agent', prompt: 'look around' } as never)).deny).toContain('Solo')
 
   const ui = await mountPane($, 'terminal')
@@ -26,8 +19,9 @@ test('Use dials off: no working style, Solo no longer refuses subagents, the age
   await activate(ui, 'dials-on-off')
   expect(await ui.find({ text: 'The agent gets no working style.' })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'brief-toggle' })).toBeUndefined()
-  expect(await sections($)).not.toContain('fishstack:dials')
-  expect(await told($)).toContain('The user turned the working style dials off')
+  const off = await told($)
+  expect(off).toContain('The user turned the working style dials off')
+  expect(off).not.toContain('## Working style')
   expect((await $.tool.call({ tool: 'Agent', prompt: 'look around' } as never)).deny).toBeUndefined()
 
   const terminal = await mountBand($, 'terminal')
@@ -38,7 +32,6 @@ test('Use dials off: no working style, Solo no longer refuses subagents, the age
 
   // Back on: the dials as they were.
   await activate(ui, 'dials-on-on')
-  expect(await sections($)).toContain('fishstack:dials')
   expect(await told($)).toContain('Crew (Solo)')
 })
 
@@ -48,13 +41,13 @@ test('Use context off: no source reaches the agent, the agent is told, the rail 
   const ui = await mountPane($, 'terminal')
   await openCard(ui, 'context')
   await ui.input({ key: 'add-input', text: 'Money is integer cents.' })
-  expect(await sections($)).toContain('fishstack:context')
-  await told($)
+  expect(await told($)).toContain('## Project context the user shared')
 
   await activate(ui, 'context-on-off')
   expect(await ui.find({ text: 'No source reaches the agent.' })).toBeDefined()
-  expect(await sections($)).not.toContain('fishstack:context')
-  expect(await told($)).toContain('The user turned the shared project context off')
+  const off = await told($)
+  expect(off).toContain('The user turned the shared project context off')
+  expect(off).not.toContain('Money is integer cents.')
   expect((await (await mountBand($, 'terminal')).find({ key: 'rail-sources' }))?.text).toBe('▤ Off')
   // The card hides the library while off; the note is still in it, and
   // back on it is listed and reaches the agent.
@@ -67,8 +60,9 @@ test('Use context off: no source reaches the agent, the agent is told, the rail 
 test('the switches are kept across sessions', async ($, on) => {
   world(on, { isRepo: false, store: { useDials: false, useContext: false } })
   await startSession($)
-  expect(await sections($)).not.toContain('fishstack:dials')
-  expect(await sections($)).not.toContain('fishstack:context')
+  // Both off from the start: the agent is told nothing at all.
+  expect(await told($)).toBe('')
+  expect(await styleTold($)).not.toContain('## Working style')
   const rail = await mountBand($, 'terminal')
   expect((await rail.find({ key: 'rail-dials' }))?.text).toBe('◇ Off')
   expect((await rail.find({ key: 'rail-sources' }))?.text).toBe('▤ Off')

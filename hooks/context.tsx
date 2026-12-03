@@ -42,7 +42,6 @@ async function setContextOn($: EngineInterface, isOn: boolean): Promise<void> {
 
 type $ = EngineInterface
 
-export const CONTEXT_SECTION_ID = 'fishstack:context'
 const CHAR_CAP = 12_000
 const TOKEN_BUDGET = 12_000
 const IMPORT_CAP = 40

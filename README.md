@@ -66,7 +66,7 @@ fishStack is built and tested on macOS: the file pickers use macOS tools.
   <img src="docs/media/dials.gif" width="100%" alt="The Dials tab in the desktop app: the radar reshapes as the presets change from Balanced to Quick, Deep work and Autopilot">
 </p>
 
-Six dials, each with five levels, become a short **Working style** brief in the agent's system prompt:
+Six dials, each with five levels, become a short **Working style** brief the agent is given with your first prompt, and again whenever you change a dial:
 
 | Dial | 1 | 2 · 3 · 4 | 5 |
 | - | - | - | - |
