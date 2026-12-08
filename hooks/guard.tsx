@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
 import { BALANCED } from './dials'
-import { crewRefusal, EDIT_TOOLS, foresightRefusal, holdBack, isCheckCommand, isHeldBack, isShellWrite, noteAgent, noteChange, noteCheck, notePlan, noteSaid, stopReason, SUBAGENT_TOOLS } from './enforce'
+import { crewRefusal, EDIT_TOOLS, foresightRefusal, isShellWrite, noteAgent, noteChange, notePlan, noteSaid, SUBAGENT_TOOLS } from './enforce'
 import { noteRequest, pendingNote } from './tell'
 
 const dials = atom({ plugin: 'fishstack', key: 'dials' } as const, BALANCED)
@@ -23,7 +23,7 @@ async function refuse($: EngineInterface, id: string | undefined, text: string):
   return { deny: text }
 }
 
-type Call = { tool: string; agentId?: string; command?: unknown; file_path?: unknown; notebook_path?: unknown; plan?: unknown }
+type Call = { tool: string; agentId?: string; command?: unknown; plan?: unknown }
 
 // Whether the dials are enforced now: on, and their Enforce switch on.
 async function isEnforcing($: EngineInterface): Promise<boolean> {
@@ -49,41 +49,15 @@ async function refusalOf($: EngineInterface, call: Call): Promise<string | null>
 function record(call: Call, isError: boolean): void {
   try {
     if (call.tool === 'Bash' && typeof call.command === 'string') {
-      // A check counts whether it passed or not: what it found is the
-      // agent's to report.
-      if (isCheckCommand(call.command)) noteCheck()
-      else if (!isError && isShellWrite(call.command)) noteChange(null)
+      if (!isError && isShellWrite(call.command)) noteChange()
       return
     }
     if (isError) return
-    if (EDIT_TOOLS.has(call.tool)) {
-      const path = typeof call.file_path === 'string' ? call.file_path : typeof call.notebook_path === 'string' ? call.notebook_path : null
-      noteChange(path)
-    } else if (call.agentId === undefined && SUBAGENT_TOOLS.has(call.tool)) noteAgent()
+    if (EDIT_TOOLS.has(call.tool)) noteChange()
+    else if (call.agentId === undefined && SUBAGENT_TOOLS.has(call.tool)) noteAgent()
     else if (call.agentId === undefined && (call.tool === 'TodoWrite' || call.tool === 'ExitPlanMode')) notePlan()
   } catch {
     // The facts are a hint; a call is never failed over them.
-  }
-}
-
-// The end of a request that changed code, held back once if the dials ask
-// for something it has not done: the agent is sent what it owes as a prompt
-// of fishStack's, which starts the turn that does it. Never twice for one
-// request of the person's, never on a failure here, and only the main
-// agent's own answer: not an interrupt, an error or a subagent's end. Called
-// from the turn.complete hook (band.tsx), once the turn has ended beneath.
-// (A Stop hook would hold the turn open instead, but the engine sends that
-// event past a person's plugin where an organization manages Claude Code.)
-export async function holdBackOnce($: EngineInterface, e: { agentId?: string; reason: string; answer: string }): Promise<void> {
-  try {
-    if (e.agentId !== undefined || e.reason !== 'answer' || !(await isEnforcing($))) return
-    const reason = stopReason(await read($, dials), e.answer, isHeldBack())
-    if (reason === null) return
-    holdBack()
-    // Not awaited: it enters once this turn has ended.
-    void $.prompt.submit({ text: reason }).catch(() => undefined)
-  } catch {
-    // The end of a turn is never failed over the dials.
   }
 }
 

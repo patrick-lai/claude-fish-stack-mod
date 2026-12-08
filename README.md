@@ -89,14 +89,11 @@ A prompt is a request; some levels are also held in code, so the agent can't ski
 | - | - | - |
 | Foresight | Write a spec, Deep spec | The first edit of a request waits until the agent has posted its spec. |
 | Crew | Solo, Scouts | Subagents are refused; at Scouts, one per request. |
-| Tenacity | Checklist, Goal mode | A request that changed code ends with its checklist or acceptance criteria. |
-| Proof | Compile and up | A request that changed code runs a build, typecheck or tests after its last change. |
-| Voice | Explain, Teach | A request that changed code ends with the labelled parts. |
 | Autonomy | Autopilot | A question nobody answers is settled after 15 minutes. |
 
 It's built never to get in the way of Claude Code itself:
-- **Capped.** An edit is refused twice at most per request, then let through, and the end of a request is held back once at most, never in a loop.
-- **Main agent only.** Subagents and doc-only changes are left alone.
+- **Capped.** An edit is refused twice at most per request, then let through. The end of a request is never held back: what Tenacity, Proof and Voice ask for at the end is left to their prompts.
+- **Main agent only.** Subagents are left alone.
 - **Fails open.** Any check that can't decide lets things through.
 - **Switchable.** The **Enforce** switch turns it all off and leaves the dials as prompts alone.
 

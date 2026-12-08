@@ -1,6 +1,6 @@
-// The dials enforced in code: what each rule refuses or asks for, and that
-// none of it can trap a session (refusals capped, the end of a request held
-// back once, a failure letting things through, the switches turning it all off).
+// The dials enforced in code: what each rule refuses, and that none of it can
+// trap a session (refusals capped, the end of a request never held back, a
+// failure letting things through, the switches turning it all off).
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
@@ -54,8 +54,8 @@ async function turn($: Engine, text: string) {
 const edit = ($: Engine, path = '/repo/src/a.ts', agentId?: string) =>
   $.tool.call({ tool: 'Edit', file_path: path, old_string: 'a', new_string: 'b', ...(agentId === undefined ? {} : { agentId }) } as never) as Promise<{ deny?: string }>
 const bash = ($: Engine, command: string) => $.tool.call({ tool: 'Bash', command } as never) as Promise<{ deny?: string }>
-// The main agent ends its turn on `last`: `block` is what fishStack sends it
-// back to do, as a prompt of its own, if the dials still owe something.
+// The main agent ends its turn on `last`: `block` is any prompt fishStack
+// sends after it, which must be none.
 const stop = async ($: Engine, prompts: string[], last: string, reason = 'answer', agentId?: string) => {
   const before = prompts.length
   await $.turn.complete({ answer: last, reason, durationMs: 1, turnId: 't', ...(agentId === undefined ? {} : { agentId }) } as never)
@@ -130,64 +130,28 @@ test('Crew: Solo refuses subagents, Scouts allows one per request', async ($, on
   expect((await agent()).deny).toBeUndefined()
 })
 
-test('the end of a request that changed code is held back once for its checks and its criteria, never twice', async ($, on) => {
-  const { prompts } = world(on, { isRepo: false, store: { dials: { ...AUTOPILOT, foresight: 1 } } })
+test('the end of a request is never held back: no prompt of fishStack\'s follows it, whatever the dials', async ($, on) => {
+  const { prompts } = world(on, { isRepo: false, store: { dials: { ...AUTOPILOT, foresight: 1, voice: 5 } } })
   transcript(on)
   await startSession($)
   await turn($, 'fix it')
-  // A question answered, nothing changed: nothing is asked for.
-  expect((await stop($, prompts, 'It is in a.ts.')).block).toBeUndefined()
+  // Code changed by an edit and by the shell, no tests run, no criteria given.
   await edit($)
-  // A subagent's end, an interrupt and an error are not the request's end.
-  expect((await stop($, prompts, 'Done.', 'answer', 'agent-1')).block).toBeUndefined()
-  expect((await stop($, prompts, 'Done.', 'aborted')).block).toBeUndefined()
-  const held = (await stop($, prompts, 'Done.')).block ?? ''
-  expect(held).toContain('run the tests')
-  expect(held).toContain('Acceptance criteria')
-  // Already held back once: the turn that prompt starts ends as it likes,
-  // whatever it still owes.
-  await $.turn.start({ text: held, turnId: 't-held' } as never)
-  await edit($)
-  expect((await stop($, prompts, 'Done.')).block).toBeUndefined()
-  // The person's next request: tests run after the last change and criteria
-  // given, nothing owed.
-  await turn($, 'and the other file')
-  await edit($)
-  await bash($, 'npm test')
-  expect((await stop($, prompts, 'Acceptance criteria\n1. VERIFIED: npm test passes')).block).toBeUndefined()
-  // A change after the tests needs them again.
   await bash($, "sed -i '' s/a/b/ src/a.ts")
-  expect((await stop($, prompts, 'Acceptance criteria\n1. VERIFIED')).block).toContain('run the tests')
-})
-
-test('commands that only look things up are not changes: no hold-back for them', async ($, on) => {
-  const { prompts } = world(on, { isRepo: false, store: { dials: { ...AUTOPILOT, foresight: 1 } } })
-  transcript(on)
-  await startSession($)
-  await turn($, 'is it pushed?')
-  // The very commands that once held a request back that changed nothing.
-  for (const command of ['git status --short | head; git log --oneline -1; git ls-remote github refs/heads/main', 'npm view claude-fish-stack-mod version 2>&1 | tail -1', 'gh release view v0.5.1 --json url', 'ls -la docs/media 2>/dev/null']) {
-    await bash($, command)
-  }
-  expect((await stop($, prompts, 'Yes, all pushed.')).block).toBeUndefined()
-  // A command that plainly writes a file still counts.
-  for (const command of ["echo 'x' > src/a.ts", "sed -i '' s/a/b/ src/a.ts", 'cp a.ts b.ts']) {
-    await turn($, command)
-    await bash($, command)
-    expect((await stop($, prompts, 'Done.')).block, command).toContain('run the tests')
+  expect((await stop($, prompts, 'Done.')).block).toBeUndefined()
+  // A question answered, nothing changed.
+  await turn($, 'where is it?')
+  expect((await stop($, prompts, 'It is in a.ts.')).block).toBeUndefined()
+  // The cards of the dials that once held the end back say no rule.
+  const ui = await mountPane($, 'terminal')
+  await openCard(ui, 'dials')
+  for (const key of ['tenacity', 'proof', 'voice']) {
+    await ui.press({ key: `dial-${key}` })
+    expect(await ui.find({ text: /Enforced:/ }), key).toBeUndefined()
   }
 })
 
-test('docs alone are not held back for tests', async ($, on) => {
-  const { prompts } = world(on, { isRepo: false, store: { dials: { ...AUTOPILOT, foresight: 1, tenacity: 3 } } })
-  transcript(on)
-  await startSession($)
-  await turn($, 'docs')
-  await edit($, '/repo/README.md')
-  expect((await stop($, prompts, 'Updated the README.')).block).toBeUndefined()
-})
-
-test('with Enforce off, or the dials off, nothing is refused or held back', async ($, on) => {
+test('with Enforce off, or the dials off, nothing is refused', async ($, on) => {
   const { prompts } = world(on, { isRepo: false, store: { dials: { ...AUTOPILOT, crew: 1 } } })
   transcript(on)
   await startSession($)

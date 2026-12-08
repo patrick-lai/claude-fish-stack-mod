@@ -6,7 +6,6 @@ import type { EngineInterface, On, PluginOptions, Timer } from 'claude-code'
 import type { AutopilotWait } from '../types'
 import { CONTEXT_ON_KEY, legacyStoreKey, libraryStoreKey, parseLibrary } from './context'
 import { BALANCED, DIALS_ON_KEY, DIALS_STORE_KEY, ENFORCE_KEY, isDialValues } from './dials'
-import { beginRequest } from './enforce'
 import { FISH_COMMANDS, resetFaults } from './pane'
 import { getSetting, settingsHome } from './settings'
 import { unwireOldWorktrees } from './band'
@@ -253,8 +252,6 @@ export function registerSession(on: On, options: PluginOptions): void {
   // mid-turn rides after a tool's result (guard.tsx).
   on('prompt.submit', async ($, e, next) => {
     if (PERSON_ORIGINS.has(e.origin.kind)) {
-      // A request of the person's: the dials may hold its end back once.
-      beginRequest()
       // The person is back: what Autopilot answered for them has been seen.
       // A notification or a peer's message is not them.
       if ((await read($, autopilot))?.kind === 'answered') {
